@@ -1,0 +1,471 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Roles {
+  super_admin
+  admin
+  doctor
+}
+
+enum ActorType {
+  admin
+  doctor
+  system
+}
+
+enum LogsStatus {
+  success
+  error
+}
+
+enum SupportRoomsStatusEnum {
+  open
+  process
+  resolved
+  closed
+}
+
+enum TicketPriority {
+  low
+  medium
+  high
+  urgent
+}
+
+enum QuestionType {
+  TEXT
+  TEXTAREA
+  NUMBER
+  SELECT
+  RADIO
+  CHECKBOX
+  DATE
+}
+
+enum QuestionScope {
+  TEMPLATE
+  DOCTOR
+}
+
+enum QuestionAnswerMode {
+  YES_NO
+  FREE_TEXT
+}
+
+enum RecipientType {
+  admin
+  doctor
+}
+
+enum RiskLevel {
+  low
+  medium
+  high
+  urgent
+}
+
+
+enum IntakeSessionStatus {
+  collecting
+  enough_data
+  urgent
+  completed
+  cancelled
+}
+
+
+model Users {
+  id            String   @id @unique @default(uuid())
+  phone_number  String   @unique
+  password      String
+  role          Roles
+  refresh_token String?
+  is_active     Boolean? @default(true)
+  created_at    DateTime @default(now())
+  updated_at    DateTime @updatedAt
+
+  admins                       Admins[]
+  doctors                      Doctors[]
+  supportRooms                 SupportRooms[]
+  supportMessages              SupportMessages[]           @relation("SupportMessageSender")
+  sentDepartmentChatMessages   DepartmentChatMessage[]   @relation("DepartmentChatMessageSender")
+  departmentChatReadStates     DepartmentChatReadState[]
+}
+
+model Admins {
+  id          String   @id @unique @default(uuid())
+  user_id     String   @unique
+  is_super    Boolean? @default(false)
+  hospital_id String?
+  full_name   String?
+
+  hospital Hospitals? @relation(fields: [hospital_id], references: [id])
+  users    Users      @relation(fields: [user_id], references: [id])
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+}
+
+model Doctors {
+  id               String   @id @unique @default(uuid())
+  full_name        String?
+  avatar           String?
+  avatar_public_id String?
+  user_id          String   @unique
+  hospital_id      String
+  department_id    String
+  is_active        Boolean? @default(true)
+  specialization   String
+  /// Shaxsiy check-in AI qo'shimcha ko'rsatmalari (faqat shu shifokor bemorlari uchun).
+  ai_intake_prompt String?  @db.Text
+
+  hospital   Hospitals   @relation(fields: [hospital_id], references: [id])
+  department Departments @relation(fields: [department_id], references: [id])
+  users      Users       @relation(fields: [user_id], references: [id])
+
+  questions         Questions[]
+  patient_responses PatientResponse[]
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+}
+
+model Hospitals {
+  id        String   @id @unique @default(uuid())
+  name      String
+  address   String
+  phone     String   @unique
+  is_active Boolean? @default(true)
+
+  admins            Admins[]
+  doctors           Doctors[]
+  patients          Patients[]
+  departments       Departments[]
+  questions         Questions[]
+  patient_responses PatientResponse[]
+  auditLogs         AuditLogs[]
+  notifications     Notifications[]
+  supportRooms      SupportRooms[]
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+}
+
+model Patients {
+  id           String @id @unique @default(uuid())
+  hospital_id  String
+  phone_number String @unique
+
+  hospital          Hospitals         @relation(fields: [hospital_id], references: [id])
+  patient_responses PatientResponse[]
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@map("Patients")
+}
+
+model Departments {
+  id               String  @id @unique @default(uuid())
+  name             String
+  hospital_id      String?
+  ai_system_prompt String?
+
+  hospital Hospitals? @relation(fields: [hospital_id], references: [id])
+
+  doctors                   Doctors[]
+  questions                 Questions[]
+  patientResponses          PatientResponse[]
+  newsArticles              NewsArticle[]
+  departmentChatMessages    DepartmentChatMessage[]
+  departmentChatReadStates  DepartmentChatReadState[]
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@unique([name, hospital_id])
+}
+
+model DepartmentChatMessage {
+  id             String   @id @default(uuid())
+  department_id  String
+  sender_user_id String
+  body           String   @db.Text
+  created_at     DateTime @default(now())
+
+  department Departments @relation(fields: [department_id], references: [id], onDelete: Cascade)
+  sender     Users       @relation("DepartmentChatMessageSender", fields: [sender_user_id], references: [id], onDelete: Cascade)
+
+  @@index([department_id, created_at])
+}
+
+model DepartmentChatReadState {
+  user_id       String
+  department_id String
+  last_read_at  DateTime @default(now())
+
+  user       Users       @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  department Departments @relation(fields: [department_id], references: [id], onDelete: Cascade)
+
+  @@id([user_id, department_id])
+}
+
+model Questions {
+  id                String  @id @unique @default(uuid())
+  department_id     String
+  hospital_id       String
+  doctor_id         String?
+
+  source_question_id String?
+  scope              QuestionScope      @default(TEMPLATE)
+  answer_mode        QuestionAnswerMode @default(YES_NO)
+
+  key         String?
+  text        String
+  helper_text String?
+  type        QuestionType
+  is_required Boolean      @default(false)
+  order       Int
+  priority    Int          @default(50)
+
+  departments    Departments     @relation(fields: [department_id], references: [id])
+  hospital       Hospitals       @relation(fields: [hospital_id], references: [id])
+  doctor         Doctors?        @relation(fields: [doctor_id], references: [id])
+
+  question_options QuestionOptions[]
+  answers          Answers[]
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@unique([scope, department_id, doctor_id, text])
+  @@index([key])
+  @@index([scope, doctor_id])
+  @@index([scope, hospital_id, department_id])
+  @@index([source_question_id])
+}
+
+model PatientResponse {
+  id               String  @id @unique @default(uuid())
+  doctor_id        String
+  hospital_id      String
+  department_id    String
+  patient_id       String
+  status IntakeSessionStatus @default(collecting)
+
+  workflow_payload  String?
+  intake_summary_json Json?
+  intake_status     String?
+  intake_risk_level String?
+  intake_summary_text String?
+  intake_state_json Json?
+
+  departments   Departments     @relation(fields: [department_id], references: [id])
+  hospital      Hospitals       @relation(fields: [hospital_id], references: [id])
+  patient       Patients        @relation(fields: [patient_id], references: [id])
+  doctor        Doctors         @relation(fields: [doctor_id], references: [id])
+
+  answers         Answers[]
+  intake_messages IntakeMessages[]
+  intake_facts    IntakeFacts[]
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@unique([doctor_id, hospital_id, patient_id])
+  @@index([status])
+  @@index([intake_risk_level])
+}
+
+model IntakeFacts {
+  id                  String  @id @default(uuid())
+  patient_response_id String
+
+  field_key         String
+  value             Json
+  confidence        Float?
+  source_text       String?
+  source_message_id String?
+
+  patient_response PatientResponse @relation(fields: [patient_response_id], references: [id], onDelete: Cascade, map: "IntakeFacts_patient_response_id_fkey")
+
+  created_at DateTime @default(now())
+
+  @@index([patient_response_id], map: "IntakeFacts_patient_response_id_idx")
+  @@index([field_key])
+}
+
+model IntakeMessages {
+  id                  String  @id @default(uuid())
+  patient_response_id String
+  role                String
+  text                String
+  message_type        String
+  question_key        String?
+  answer_value        String?
+  language            String?
+  metadata            Json?
+
+  patient_response PatientResponse @relation(fields: [patient_response_id], references: [id], onDelete: Cascade, map: "IntakeMessages_patient_response_id_fkey")
+
+  created_at DateTime @default(now())
+
+  @@index([patient_response_id, created_at], map: "IntakeMessages_patient_response_id_created_at_idx")
+  @@index([question_key])
+}
+
+model QuestionOptions {
+  id          String @id @unique @default(uuid())
+  question_id String
+  text        String
+  value       String
+  order       Int
+
+  question Questions @relation(fields: [question_id], references: [id])
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@unique([question_id, text])
+}
+
+model Answers {
+  id                  String @id @default(uuid())
+  patient_response_id String
+  question_id         String
+  answer_text         String
+  answer_json         Json?
+
+  patient_response PatientResponse @relation(fields: [patient_response_id], references: [id], map: "Answers_patient_response_id_fkey")
+  question         Questions       @relation(fields: [question_id], references: [id])
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+}
+
+model Notifications {
+  id             String        @id @default(uuid())
+  hospital_id    String
+  recipient_type RecipientType
+  recipient_id   String
+  title          String
+  message        String
+  category_id    String?
+  priority_id    String?
+  is_read        Boolean       @default(false)
+  read_at        DateTime?
+
+  hospitals  Hospitals   @relation(fields: [hospital_id], references: [id])
+  categories Categories? @relation(fields: [category_id], references: [id])
+  priorities Priorities? @relation(fields: [priority_id], references: [id])
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+}
+
+model AuditLogs {
+  id          String     @id @unique @default(uuid())
+  actor_id    String
+  actor_name  String
+  actor_role  String
+  action      String
+  resource    String
+  hospital_id String?
+  old_data    Json?
+  new_data    Json?
+  description String
+  ip_address  String
+  user_agent  String
+  status      LogsStatus @default(success)
+
+  hospital Hospitals? @relation(fields: [hospital_id], references: [id])
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+}
+
+model Categories {
+  id   String @id @unique @default(uuid())
+  name String @unique
+
+  notifications Notifications[]
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+}
+
+model Priorities {
+  id   String @id @unique @default(uuid())
+  name String @unique
+
+  notifications Notifications[]
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+}
+
+model SupportRooms {
+  id          String                 @id @unique @default(uuid())
+  hospital_id String
+  user_id     String
+  title       String
+  priority    TicketPriority         @default(medium)
+  status      SupportRoomsStatusEnum @default(open)
+
+  users           Users             @relation(fields: [user_id], references: [id])
+  hospital        Hospitals         @relation(fields: [hospital_id], references: [id])
+  supportMessages SupportMessages[]
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@index([hospital_id, status, updated_at])
+  @@index([user_id, created_at])
+}
+
+model SupportMessages {
+  id          String  @id @unique @default(uuid())
+  sender_id   String
+  hospital_id String
+  room_id     String
+  text        String
+  is_read     Boolean @default(false)
+
+  rooms  SupportRooms @relation(fields: [room_id], references: [id])
+  sender Users        @relation("SupportMessageSender", fields: [sender_id], references: [id])
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@index([room_id, created_at])
+  @@index([sender_id, created_at])
+  @@index([hospital_id, created_at])
+}
+
+model NewsArticle {
+  id            String   @id @default(uuid())
+  title         String
+  summary       String
+  content       String
+  category      String
+  specialty     String
+  department_id String?
+  image_url     String?
+  source        String?
+  tags          String[] @default([])
+  is_new        Boolean  @default(true)
+  read_minutes  Int      @default(5)
+  published_at  DateTime @default(now())
+  created_at    DateTime @default(now())
+  updated_at    DateTime @updatedAt
+
+  department Departments? @relation(fields: [department_id], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([specialty, published_at])
+  @@index([department_id, published_at])
+}
